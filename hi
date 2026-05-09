@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Toilet Finder - แผนที่ห้องน้ำ</title>
+    
+    <!-- Tailwind CSS สำหรับตกแต่ง UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <!-- Google Fonts: Kanit -->
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Kanit', sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden; /* ป้องกันการเลื่อนหน้าจอ */
+        }
+
+        #map {
+            height: 100vh;
+            width: 100vw;
+            z-index: 10;
+        }
+
+        /* ตกแต่ง Popup ของ Leaflet */
+        .leaflet-popup-content-wrapper {
+            border-radius: 12px;
+            padding: 0;
+            overflow: hidden;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        .leaflet-popup-content {
+            margin: 0;
+            width: 220px !important;
+        }
+        .leaflet-popup-close-button {
+            color: #fff !important;
+            padding: 5px !important;
+        }
+
+        /* อนิเมชั่นจุดตำแหน่งผู้ใช้ */
+        .user-location-marker {
+            width: 20px;
+            height: 20px;
+            background-color: #3b82f6;
+            border-radius: 50%;
+            border: 3px solid white;
+            box-shadow: 0 0 10px rgba(59, 130, 246, 0.5);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(59, 130, 246, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+        }
+
+        /* ไอคอนห้องน้ำ */
+        .toilet-marker {
+            background-color: #ffffff;
+            border: 2px solid #10b981;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            font-size: 16px;
+        }
+
+        /* UI Overlays */
+        .ui-overlay {
+            z-index: 1000;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+    <!-- แถบด้านบน -->
+    <div class="absolute top-0 w-full p-4 ui-overlay pointer-events-none">
+        <div class="bg-white rounded-2xl shadow-lg p-3 flex items-center justify-between pointer-events-auto border border-gray-100">
+            <div class="flex items-center gap-3">
+                <div class="bg-emerald-100 p-2 rounded-xl text-emerald-600 text-xl">
+                    🚽
+                </div>
+                <div>
+                    <h1 class="text-lg font-semibold text-gray-800 leading-tight">Toilet Finder</h1>
+                    <p id="status-text" class="text-xs text-gray-500">กำลังเตรียมแผนที่...</p>
+                </div>
+            </div>
+            <button onclick="refreshData()" class="bg-gray-50 p-2 rounded-full hover:bg-gray-200 transition-colors" title="รีเฟรชข้อมูล" aria-label="รีเฟรชข้อมูลห้องน้ำ">
+                <svg id="refresh-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-gray-600 transition-transform duration-300"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- ปุ่มหาตำแหน่งฉัน -->
+    <button onclick="getUserLocation()" class="absolute bottom-8 right-4 bg-white p-3 rounded-full shadow-lg ui-overlay text-blue-600 hover:bg-blue-50 transition-colors border border-gray-100 pointer-events-auto" aria-label="กลับไปที่ตำแหน่งของฉัน">
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Z"/><path d="m16.24 7.76-1.8 5.4a1 1 0 0 1-.56.56l-5.4 1.8a.25.25 0 0 1-.32-.32l1.8-5.4a1 1 0 0 1 .56-.56l5.4-1.8a.25.25 0 0 1 .32.32Z"/></svg>
+    </button>
+
+    <!-- พื้นที่แสดงแผนที่ -->
+    <div id="map"></div>
+
+    <script>
+        let map;
+        let userMarker;
+        let accuracyCircle; // ตัวแปรสำหรับวงกลมแสดงความแม่นยำ GPS
+        let toiletMarkersLayer;
+        let currentUserLat = 13.7456; // ค่าเริ่มต้น (สยามสแควร์ กทม.)
+        let currentUserLng = 100.5342;
+        const searchRadius = 1500; // รัศมี 1.5 กม.
+        let isFetching = false; // ตัวแปรป้องกันการโหลดข้อมูลซ้ำซ้อน
+
+        const statusEl = document.getElementById('status-text');
+
+        // อัปเดตข้อความสถานะ
+        function setStatus(text, type = 'normal') {
+            statusEl.innerText = text;
+            if(type === 'error') statusEl.className = "text-xs text-red-500 font-medium";
+            else if(type === 'success') statusEl.className = "text-xs text-emerald-600 font-medium";
+            else statusEl.className = "text-xs text-gray-500";
+        }
+
+        // เริ่มต้นแผนที่
+        function initMap() {
+            setStatus("กำลังโหลดแผนที่...");
+            
+            map = L.map('map', {
+                zoomControl: false // ปิดปุ่มซูมเริ่มต้น เพื่อ UI ที่สะอาดขึ้น
+            }).setView([currentUserLat, currentUserLng], 15);
+
+            // ย้ายปุ่มซูมไปขวาล่าง
+            L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+            // ใช้แผนที่ OpenStreetMap แบบสีสว่าง
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+                maxZoom: 19
+            }).addTo(map);
+
+            // Layer สำหรับเก็บหมุดห้องน้ำ
+            toiletMarkersLayer = L.layerGroup().addTo(map);
+
+            // เริ่มหาตำแหน่งผู้ใช้ทันที
+            getUserLocation();
+        }
+
+        // สร้างหมุดตำแหน่งผู้ใช้
+        function updateUserMarker(lat, lng, accuracy = null) {
+            if (userMarker) {
+                userMarker.setLatLng([lat, lng]);
+            } else {
+                const userIcon = L.divIcon({
+                    className: 'user-location-marker',
+                    iconSize: [20, 20],
+                    iconAnchor: [10, 10]
+                });
+                
+                // ทำให้หมุดลากได้ (draggable: true)
+                userMarker = L.marker([lat, lng], { icon: userIcon, zIndexOffset: 1000, draggable: true }).addTo(map);
+                userMarker.bindTooltip("<div class='text-center font-semibold'>📍 คุณอยู่ที่นี่<br><span class='text-xs text-gray-500 font-normal'>(ลากหมุดเพื่อเปลี่ยนจุดได้)</span></div>", { direction: 'top', offset: [0, -10], permanent: true }).openTooltip();
+                
+                // UX: เมื่อเริ่มลากหมุด ให้เคลียร์ห้องน้ำเก่าออกก่อนเพื่อไม่ให้สับสน
+                userMarker.on('dragstart', function() {
+                    toiletMarkersLayer.clearLayers();
+                    setStatus("กำลังเลื่อนหมุด...");
+                    // ลบวงกลมความแม่นยำออกเมื่อผู้ใช้ลากหมุดเอง
+                    if (accuracyCircle) map.removeLayer(accuracyCircle);
+                });
+
+                // เมื่อผู้ใช้ลากหมุดเสร็จ ให้ค้นหาห้องน้ำรอบๆ ตำแหน่งใหม่ทันที
+                userMarker.on('dragend', function(event) {
+                    const position = userMarker.getLatLng();
+                    currentUserLat = position.lat;
+                    currentUserLng = position.lng;
+                    map.setView([currentUserLat, currentUserLng], 16);
+                    fetchToilets(currentUserLat, currentUserLng);
+                });
+            }
+            
+            // วาดวงกลมแสดงความแม่นยำ (ถ้ามีค่า accuracy จาก GPS)
+            if (accuracyCircle) map.removeLayer(accuracyCircle);
+            if (accuracy) {
+                accuracyCircle = L.circle([lat, lng], {
+                    radius: accuracy,
+                    color: '#3b82f6',
+                    fillColor: '#3b82f6',
+                    fillOpacity: 0.15,
+                    weight: 1,
+                    interactive: false // ไม่ให้บังการคลิกแผนที่
+                }).addTo(map);
+            }
+
+            map.flyTo([lat, lng], 16, { animate: true, duration: 1 });
+        }
+
+        // ขอสิทธิ์ GPS
+        function getUserLocation() {
+            setStatus("กำลังหาตำแหน่งอัตโนมัติ...");
+            
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        currentUserLat = position.coords.latitude;
+                        currentUserLng = position.coords.longitude;
+                        const accuracy = position.coords.accuracy; // ดึงค่าความแม่นยำของ GPS (เมตร)
+                        updateUserMarker(currentUserLat, currentUserLng, accuracy);
+                        fetchToilets(currentUserLat, currentUserLng);
+                        setStatus(`พบตำแหน่งของคุณแล้ว (คลาดเคลื่อน ${Math.round(accuracy)} ม.) ✅`, "success");
+                    },
+                    (error) => {
+                        console.warn("Geolocation error or denied:", error.message);
+                        setStatus("เข้าถึง GPS ไม่ได้ (ลองลากหมุดเองดูนะครับ)", "error");
+                        updateUserMarker(currentUserLat, currentUserLng);
+                        fetchToilets(currentUserLat, currentUserLng);
+                    },
+                    { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+                );
+            } else {
+                setStatus("เบราว์เซอร์ไม่รองรับ GPS", "error");
+                fetchToilets(currentUserLat, currentUserLng);
+            }
+        }
+
+        // กดปุ่มรีเฟรช
+        function refreshData() {
+            if(currentUserLat && currentUserLng) {
+                fetchToilets(currentUserLat, currentUserLng);
+            }
+        }
+
+        // ดึงข้อมูลห้องน้ำจาก Overpass API
+        async function fetchToilets(lat, lng) {
+            // ป้องกันการเรียก API รัวๆ ซ้ำซ้อน
+            if(isFetching) return; 
+            isFetching = true;
+
+            // ทำให้ปุ่มรีเฟรชหมุน
+            const refreshIcon = document.getElementById('refresh-icon');
+            if (refreshIcon) refreshIcon.classList.add('animate-spin');
+
+            setStatus(`กำลังค้นหาห้องน้ำในรัศมี ${searchRadius/1000} กม...`);
+            toiletMarkersLayer.clearLayers();
+
+            // Query: หา amenity=toilets รอบๆ พิกัด
+            const query = `
+                [out:json][timeout:25];
+                (
+                  node["amenity"="toilets"](around:${searchRadius},${lat},${lng});
+                  way["amenity"="toilets"](around:${searchRadius},${lat},${lng});
+                );
+                out center;
+            `;
+
+            // เซิร์ฟเวอร์สำรอง (Fallback endpoints)
+            const endpoints = [
+                'https://overpass-api.de/api/interpreter',
+                'https://overpass.kumi.systems/api/interpreter',
+                'https://overpass.osm.ch/api/interpreter'
+            ];
+
+            let data = null;
+            let fetchSuccess = false;
+
+            for (const url of endpoints) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded'
+                        },
+                        body: "data=" + encodeURIComponent(query)
+                    });
+
+                    if (!response.ok) {
+                        console.warn(`Server ${url} returned status ${response.status}`);
+                        continue;
+                    }
+                    
+                    data = await response.json();
+                    fetchSuccess = true;
+                    break;
+                } catch (error) {
+                    console.warn(`Failed fetching from ${url}:`, error);
+                }
+            }
+
+            isFetching = false; // ปลดล็อกตัวแปรเมื่อดึงเสร็จ (สำเร็จหรือพังก็ตาม)
+            
+            // หยุดการหมุนของปุ่มรีเฟรช
+            if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+
+            if (!fetchSuccess || !data) {
+                console.error("Overpass API Error: All endpoints failed.");
+                setStatus("ดึงข้อมูลล้มเหลว กรุณาลองใหม่", "error");
+                return;
+            }
+                
+            // กรองเฉพาะห้องน้ำสาธารณะที่เข้าฟรี และไม่ใช่เขตหวงห้าม
+            const freePublicToilets = data.elements.filter(el => {
+                const tags = el.tags || {};
+                if (tags.fee === 'yes') return false; 
+                // ตัดห้องน้ำส่วนตัว, เฉพาะลูกค้า, หรือห้ามเข้า
+                if (tags.access === 'private' || tags.access === 'customers' || tags.access === 'no') return false; 
+                return true;
+            });
+
+            if (freePublicToilets.length === 0) {
+                setStatus("ไม่พบห้องน้ำสาธารณะแบบเข้าฟรีบริเวณนี้ 😥", "error");
+                return;
+            }
+
+            setStatus(`พบห้องน้ำสาธารณะ(เข้าฟรี) ${freePublicToilets.length} แห่ง`, "success");
+            renderToilets(freePublicToilets);
+        }
+
+        // คำนวณระยะทาง (Haversine formula) แบบง่าย
+        function getDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371e3; // รัศมีโลก เมตร
+            const p1 = lat1 * Math.PI/180;
+            const p2 = lat2 * Math.PI/180;
+            const dp = (lat2-lat1) * Math.PI/180;
+            const dl = (lon2-lon1) * Math.PI/180;
+            const a = Math.sin(dp/2) * Math.sin(dp/2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl/2) * Math.sin(dl/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c; // ระยะทางเป็นเมตร
+        }
+
+        // นำข้อมูลมาสร้างหมุดบนแผนที่
+        function renderToilets(elements) {
+            const toiletIcon = L.divIcon({
+                className: 'toilet-marker',
+                html: '🚻',
+                iconSize: [32, 32],
+                iconAnchor: [16, 16]
+            });
+
+            elements.forEach(el => {
+                const lat = el.lat || el.center.lat;
+                const lng = el.lon || el.center.lon;
+                const tags = el.tags || {};
+
+                let name = tags.name || tags['name:en'] || 'ห้องน้ำสาธารณะ';
+                let fee = tags.fee ? (tags.fee === 'yes' ? '<span class="text-red-500 font-medium">มีค่าบริการ</span>' : '<span class="text-emerald-500 font-medium">เข้าฟรี</span>') : '<span class="text-gray-500">ไม่ระบุค่าบริการ</span>';
+                let wheelchair = tags.wheelchair ? (tags.wheelchair === 'yes' ? '♿ รองรับวีลแชร์' : '') : '';
+                
+                let dist = getDistance(currentUserLat, currentUserLng, lat, lng);
+                let distText = dist > 1000 ? (dist/1000).toFixed(1) + ' กม.' : Math.round(dist) + ' ม.';
+
+                const navLink = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+
+                const popupContent = `
+                    <div class="bg-white w-full">
+                        <div class="bg-emerald-500 p-3 text-white">
+                            <h3 class="font-semibold text-base m-0 flex items-center gap-2">
+                                <span>🚻</span> ${name}
+                            </h3>
+                        </div>
+                        <div class="p-4 flex flex-col gap-2 text-sm text-gray-700">
+                            <div class="flex justify-between items-center border-b border-gray-100 pb-2">
+                                <span class="text-gray-500">ระยะทาง:</span>
+                                <span class="font-medium text-gray-800">${distText}</span>
+                            </div>
+                            <div class="flex justify-between items-center border-b border-gray-100 pb-2">
+                                <span class="text-gray-500">ค่าบริการ:</span>
+                                <span>${fee}</span>
+                            </div>
+                            ${wheelchair ? `<div class="text-blue-600 text-xs py-1">${wheelchair}</div>` : ''}
+                            
+                            <a href="${navLink}" target="_blank" class="mt-2 block w-full bg-blue-600 hover:bg-blue-700 text-white text-center py-2 rounded-lg font-medium transition-colors shadow-sm">
+                                📍 นำทางไปที่นี่
+                            </a>
+                        </div>
+                    </div>
+                `;
+
+                L.marker([lat, lng], { icon: toiletIcon })
+                 .bindPopup(popupContent)
+                 .addTo(toiletMarkersLayer);
+            });
+        }
+
+        window.onload = initMap;
+    </script>
+</body>
+</html>
